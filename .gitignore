@@ -1,11 +1,35 @@
 node_modules/
 dist/
 .next/
-.env
-.env.local
-*.log
+out/
 .turbo/
 coverage/
-.DS_Store
-*.tsbuildinfo
 generated/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+logs/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
