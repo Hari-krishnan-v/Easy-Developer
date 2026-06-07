@@ -1,0 +1,589 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+// ==================== AUTH & USERS ====================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  avatarUrl    String?  @map("avatar_url")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  apiKeys       ApiKey[]
+  conversations Conversation[]
+  preferences   UserPreference[]
+  memories      MemoryEntry[]
+  codingPatterns CodingPattern[]
+  interactions  InteractionLog[]
+  repositories  Repository[]
+  securityScans SecurityScan[]
+  reports       Report[]
+  docSources    DocSource[]
+  trainingJobs  TrainingJob[]
+  agentState     AgentState?
+  agentCommands  AgentCommand[]
+  proactiveAlerts ProactiveAlert[]
+
+  @@map("users")
+}
+
+model ApiKey {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  name      String
+  keyHash   String   @unique @map("key_hash")
+  lastUsed  DateTime? @map("last_used")
+  expiresAt DateTime? @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("api_keys")
+}
+
+// ==================== CHAT & CONVERSATIONS ====================
+
+model Conversation {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  title        String   @default("New Conversation")
+  model        String   @default("deepseek-coder-v2-lite-instruct")
+  systemPrompt String?  @map("system_prompt") @db.Text
+  messageCount Int      @default(0) @map("message_count")
+  lastMessageAt DateTime? @map("last_message_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@index([userId, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String   @map("conversation_id")
+  role           String   // user, assistant, system, tool
+  content        String   @db.Text
+  toolCalls      Json?    @map("tool_calls")
+  tokenCount     Int?     @map("token_count")
+  model          String?
+  latencyMs      Int?     @map("latency_ms")
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+// ==================== LLM CONFIGURATION ====================
+
+model LlmProvider {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  baseUrl   String   @map("base_url")
+  isDefault Boolean  @default(false) @map("is_default")
+  config    Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("llm_providers")
+}
+
+model PromptTemplate {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  template  String   @db.Text
+  variables String[] // list of variable names
+  category  String   // chat, tool, system
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("prompt_templates")
+}
+
+// ==================== DOCUMENTATION & RAG ====================
+
+model DocSource {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  name          String
+  url           String
+  type          String   // url, sitemap, file
+  status        String   @default("pending") // pending, crawling, completed, failed
+  maxPages      Int      @default(100) @map("max_pages")
+  maxDepth      Int      @default(3) @map("max_depth")
+  pageCount     Int      @default(0) @map("page_count")
+  chunkCount    Int      @default(0) @map("chunk_count")
+  lastCrawledAt DateTime? @map("last_crawled_at")
+  errorMessage  String?  @map("error_message") @db.Text
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pages       DocPage[]
+  crawlJobs   CrawlJob[]
+  seoData     SeoData[]
+  seoKeywords SeoKeyword[]
+
+  @@index([userId])
+  @@map("doc_sources")
+}
+
+model DocPage {
+  id        String   @id @default(cuid())
+  sourceId  String   @map("source_id")
+  url       String
+  title     String?
+  content   String   @db.Text
+  htmlHash  String?  @map("html_hash")
+  crawledAt DateTime @default(now()) @map("crawled_at")
+
+  source  DocSource  @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  chunks  DocChunk[]
+  seoData SeoData?
+
+  @@unique([sourceId, url])
+  @@map("doc_pages")
+}
+
+model DocChunk {
+  id        String                   @id @default(cuid())
+  pageId    String                   @map("page_id")
+  sourceId  String                   @map("source_id")
+  content   String                   @db.Text
+  title     String?
+  pageUrl   String                   @map("page_url")
+  chunkIndex Int                     @map("chunk_index")
+  tokenCount Int                     @map("token_count")
+  embedding  Unsupported("vector(384)")?
+  searchVector Unsupported("tsvector")? @map("search_vector")
+  createdAt DateTime                 @default(now()) @map("created_at")
+
+  page DocPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId])
+  @@map("doc_chunks")
+}
+
+model CrawlJob {
+  id         String   @id @default(cuid())
+  sourceId   String   @map("source_id")
+  status     String   @default("pending") // pending, running, completed, failed
+  pagesFound Int      @default(0) @map("pages_found")
+  pagesCrawled Int    @default(0) @map("pages_crawled")
+  errorMessage String? @map("error_message") @db.Text
+  startedAt  DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  source DocSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId])
+  @@map("crawl_jobs")
+}
+
+model SeoData {
+  id              String   @id @default(cuid())
+  sourceId        String   @map("source_id")
+  pageId          String   @unique @map("page_id")
+  url             String
+  title           String?
+  titleLength     Int      @default(0) @map("title_length")
+  metaDescription String?  @map("meta_description") @db.Text
+  metaDescLength  Int      @default(0) @map("meta_desc_length")
+  h1Count         Int      @default(0) @map("h1_count")
+  h2Count         Int      @default(0) @map("h2_count")
+  h3Count         Int      @default(0) @map("h3_count")
+  imgCount        Int      @default(0) @map("img_count")
+  imgWithoutAlt   Int      @default(0) @map("img_without_alt")
+  internalLinks   Int      @default(0) @map("internal_links")
+  externalLinks   Int      @default(0) @map("external_links")
+  wordCount       Int      @default(0) @map("word_count")
+  hasCanonical    Boolean  @default(false) @map("has_canonical")
+  canonicalUrl    String?  @map("canonical_url")
+  hasRobotsMeta   Boolean  @default(false) @map("has_robots_meta")
+  robotsContent   String?  @map("robots_content")
+  ogTitle         String?  @map("og_title")
+  ogDescription   String?  @map("og_description") @db.Text
+  ogImage         String?  @map("og_image")
+  twitterCard     String?  @map("twitter_card")
+  loadTimeMs      Int      @default(0) @map("load_time_ms")
+  contentLength   Int      @default(0) @map("content_length")
+  seoScore        Int      @default(0) @map("seo_score")
+  issues          String?  @db.Text
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  source DocSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  page   DocPage   @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, url])
+  @@index([sourceId])
+  @@map("seo_data")
+}
+
+model SeoKeyword {
+  id         String   @id @default(cuid())
+  sourceId   String   @map("source_id")
+  keyword    String
+  category   String   // meta, title, heading, content, long_tail, brand
+  frequency  Int      @default(1)
+  pageCount  Int      @default(1) @map("page_count")
+  pages      Json     // [{url, title}]
+  relevance  Float    @default(0) // 0-1 score based on TF-IDF-like weighting
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  source DocSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, keyword, category])
+  @@index([sourceId])
+  @@map("seo_keywords")
+}
+
+// ==================== REPOSITORY ANALYSIS ====================
+
+model Repository {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  name       String
+  language   String?
+  status     String   @default("uploading") // uploading, parsing, analyzing, completed, failed
+  fileCount  Int      @default(0) @map("file_count")
+  totalLines Int      @default(0) @map("total_lines")
+  storagePath String? @map("storage_path")
+  errorMessage String? @map("error_message") @db.Text
+  analyzedAt DateTime? @map("analyzed_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  files          RepoFile[]
+  codeSmells     CodeSmell[]
+  metrics        RepoMetric[]
+  duplications   CodeDuplication[]
+  securityScans  SecurityScan[]
+  reports        Report[]
+
+  @@index([userId])
+  @@map("repositories")
+}
+
+model RepoFile {
+  id        String   @id @default(cuid())
+  repoId    String   @map("repo_id")
+  path      String
+  language  String?
+  lines     Int      @default(0)
+  size      Int      @default(0)
+  content   String?  @db.Text
+  ast       Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  repo       Repository  @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  codeSmells CodeSmell[]
+
+  @@unique([repoId, path])
+  @@map("repo_files")
+}
+
+model CodeSmell {
+  id         String   @id @default(cuid())
+  repoId     String   @map("repo_id")
+  fileId     String   @map("file_id")
+  filePath   String   @map("file_path")
+  line       Int
+  endLine    Int?     @map("end_line")
+  type       String   // long_method, large_class, deep_nesting, etc.
+  severity   String   // info, warning, error, critical
+  message    String
+  suggestion String?  @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  repo Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  file RepoFile   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([repoId, type])
+  @@map("code_smells")
+}
+
+model RepoMetric {
+  id                      String @id @default(cuid())
+  repoId                  String @map("repo_id")
+  filePath                String @map("file_path")
+  functionName            String? @map("function_name")
+  linesOfCode             Int    @map("lines_of_code")
+  cyclomaticComplexity    Int    @map("cyclomatic_complexity")
+  maintainabilityIndex    Float  @map("maintainability_index")
+  halsteadVolume          Float? @map("halstead_volume")
+  createdAt               DateTime @default(now()) @map("created_at")
+
+  repo Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
+
+  @@index([repoId])
+  @@map("repo_metrics")
+}
+
+model CodeDuplication {
+  id            String @id @default(cuid())
+  repoId        String @map("repo_id")
+  sourceFile    String @map("source_file")
+  sourceLine    Int    @map("source_line")
+  targetFile    String @map("target_file")
+  targetLine    Int    @map("target_line")
+  lineCount     Int    @map("line_count")
+  tokenCount    Int    @map("token_count")
+  similarity    Float
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  repo Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
+
+  @@index([repoId])
+  @@map("code_duplications")
+}
+
+// ==================== SECURITY SCANNING ====================
+
+model SecurityScan {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  repoId        String   @map("repo_id")
+  status        String   @default("pending") // pending, scanning, completed, failed
+  findingCount  Int      @default(0) @map("finding_count")
+  criticalCount Int      @default(0) @map("critical_count")
+  highCount     Int      @default(0) @map("high_count")
+  mediumCount   Int      @default(0) @map("medium_count")
+  lowCount      Int      @default(0) @map("low_count")
+  errorMessage  String?  @map("error_message") @db.Text
+  completedAt   DateTime? @map("completed_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repo     Repository        @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  findings SecurityFinding[]
+  reports  Report[]
+
+  @@index([userId])
+  @@index([repoId])
+  @@map("security_scans")
+}
+
+model SecurityFinding {
+  id           String   @id @default(cuid())
+  scanId       String   @map("scan_id")
+  ruleId       String   @map("rule_id")
+  category     String   // injection, xss, broken_auth, etc.
+  severity     String   // info, low, medium, high, critical
+  title        String
+  description  String   @db.Text
+  filePath     String   @map("file_path")
+  line         Int
+  endLine      Int?     @map("end_line")
+  codeSnippet  String?  @map("code_snippet") @db.Text
+  remediation  String?  @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  scan SecurityScan @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId, severity])
+  @@map("security_findings")
+}
+
+model SecurityRule {
+  id          String   @id @default(cuid())
+  ruleId      String   @unique @map("rule_id")
+  category    String
+  severity    String
+  title       String
+  description String   @db.Text
+  pattern     String   @db.Text // regex or AST pattern
+  patternType String   @map("pattern_type") // regex, ast, semgrep
+  languages   String[] // applicable languages
+  isEnabled   Boolean  @default(true) @map("is_enabled")
+  isBuiltIn   Boolean  @default(true) @map("is_built_in")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("security_rules")
+}
+
+// ==================== REPORTS ====================
+
+model Report {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  repoId     String?  @map("repo_id")
+  scanId     String?  @map("scan_id")
+  type       String   // repo_analysis, security_scan
+  title      String
+  filePath   String?  @map("file_path") // path to generated PDF
+  fileSize   Int?     @map("file_size")
+  status     String   @default("pending") // pending, generating, completed, failed
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repo Repository?    @relation(fields: [repoId], references: [id], onDelete: SetNull)
+  scan SecurityScan?  @relation(fields: [scanId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@map("reports")
+}
+
+// ==================== PERSONALIZATION ====================
+
+model UserPreference {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  key       String
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@map("user_preferences")
+}
+
+model MemoryEntry {
+  id        String                          @id @default(cuid())
+  userId    String                          @map("user_id")
+  content   String                          @db.Text
+  category  String                          // fact, preference, correction, context
+  importance Float                          @default(0.5)
+  embedding Unsupported("vector(384)")?
+  expiresAt DateTime?                       @map("expires_at")
+  createdAt DateTime                        @default(now()) @map("created_at")
+  updatedAt DateTime                        @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, category])
+  @@map("memory_entries")
+}
+
+model CodingPattern {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  language   String
+  pattern    String   @db.Text
+  frequency  Int      @default(1)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, language])
+  @@map("coding_patterns")
+}
+
+// ==================== TRAINING ====================
+
+model TrainingJob {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  baseModel     String   @map("base_model")
+  adapterName   String?  @map("adapter_name")
+  status        String   @default("pending") // pending, preparing, training, evaluating, completed, failed
+  datasetSize   Int?     @map("dataset_size")
+  epochs        Int      @default(3)
+  learningRate  Float    @default(0.0002) @map("learning_rate")
+  loraRank      Int      @default(16) @map("lora_rank")
+  loraAlpha     Int      @default(32) @map("lora_alpha")
+  evalScore     Float?   @map("eval_score")
+  errorMessage  String?  @map("error_message") @db.Text
+  startedAt     DateTime? @map("started_at")
+  completedAt   DateTime? @map("completed_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("training_jobs")
+}
+
+// ==================== INTERACTION LOGGING ====================
+
+model InteractionLog {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  type        String   // chat, tool_use, feedback, search
+  action      String
+  input       Json?
+  output      Json?
+  rating      Int?     // 1-5 user feedback
+  feedback    String?  @db.Text
+  latencyMs   Int?     @map("latency_ms")
+  model       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([createdAt])
+  @@map("interaction_logs")
+}
+
+// ==================== AGENT ====================
+
+model AgentState {
+  id            String   @id @default(cuid())
+  userId        String   @unique @map("user_id")
+  mood          String   @default("neutral") // neutral, happy, focused, concerned, excited
+  status        String   @default("idle") // idle, listening, thinking, speaking, executing
+  context       Json?    // current context (recent topics, active tasks, etc.)
+  lastActiveAt  DateTime @default(now()) @map("last_active_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("agent_states")
+}
+
+model AgentCommand {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  type        String   // app_control, music, system, file_read, file_write, file_delete, git, terminal
+  command     String   @db.Text
+  description String
+  status      String   @default("pending") // pending, approved, rejected, executed, failed
+  result      String?  @db.Text
+  requiresApproval Boolean @default(false) @map("requires_approval")
+  createdAt   DateTime @default(now()) @map("created_at")
+  executedAt  DateTime? @map("executed_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("agent_commands")
+}
+
+model ProactiveAlert {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  type      String   // code_error, briefing, suggestion, greeting, reminder
+  title     String
+  message   String   @db.Text
+  priority  String   @default("normal") // low, normal, high, urgent
+  status    String   @default("pending") // pending, delivered, read, dismissed
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  readAt    DateTime? @map("read_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("proactive_alerts")
+}

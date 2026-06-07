@@ -1,0 +1,27 @@
+{
+  "name": "@easy-developer/db",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "generate": "prisma generate",
+    "migrate:dev": "prisma migrate dev",
+    "migrate:deploy": "prisma migrate deploy",
+    "push": "prisma db push",
+    "studio": "prisma studio",
+    "seed": "ts-node prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.5.0"
+  },
+  "devDependencies": {
+    "@easy-developer/tsconfig": "workspace:*",
+    "@types/node": "^22.19.15",
+    "prisma": "^6.5.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.7.0"
+  }
+}

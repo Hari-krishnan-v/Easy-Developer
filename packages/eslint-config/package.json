@@ -1,0 +1,9 @@
+{
+  "name": "@easy-developer/eslint-config",
+  "version": "0.0.0",
+  "private": true,
+  "files": ["nestjs.js", "nextjs.js"],
+  "devDependencies": {
+    "eslint": "^9.0.0"
+  }
+}

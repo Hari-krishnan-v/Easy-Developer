@@ -1,0 +1,12 @@
+{
+  "extends": "@easy-developer/tsconfig/nestjs.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "baseUrl": "./",
+    "declaration": false
+  },
+  "include": [
+    "src"
+  ]
+}
